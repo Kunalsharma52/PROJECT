@@ -1,0 +1,348 @@
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Dashboard · S3 Replicator</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body class="dash-body">
+<div class="grid-overlay"></div>
+<div class="dash-wrap">
+
+  <div class="topbar">
+    <div class="who">signed in as <strong id="whoami">—</strong></div>
+    <button class="logout-btn" onclick="logout()">Log out</button>
+  </div>
+
+  <div class="eyebrow">s3-replicator / dashboard</div>
+  <h1 style="margin-bottom:6px;">Upload &amp; replicate files</h1>
+  <p class="subtitle">Files, images, or a whole folder — everything you send is written to the source bucket, then copied into the replica bucket automatically.</p>
+
+  <div class="flow">
+    <div class="node active" id="flowUpload">1. Browser</div>
+    <span class="arrow">→</span>
+    <div class="node" id="flowSource">2. Source bucket</div>
+    <span class="arrow">→</span>
+    <div class="node" id="flowReplica">3. Replica bucket</div>
+  </div>
+
+  <div id="message" class="message"></div>
+
+  <div class="dropzone" id="dropzone">
+    <p class="big">Click to choose files, or drag them here</p>
+    <p>Files, images, or an entire folder · up to 50 MB each</p>
+    <input type="file" id="fileInput" multiple />
+    <div id="fileChip"></div>
+  </div>
+
+  <div class="pick-row">
+    <button class="secondary" id="pickFilesBtn" type="button">Choose files</button>
+    <button class="secondary" id="pickImagesBtn" type="button">Choose images</button>
+    <button class="secondary" id="pickFolderBtn" type="button">Choose folder</button>
+  </div>
+  <input type="file" id="imageInput" accept="image/*" multiple style="display:none" />
+  <input type="file" id="folderInput" webkitdirectory directory multiple style="display:none" />
+
+  <button class="primary" id="uploadBtn" disabled>Upload &amp; replicate</button>
+  <div id="uploadProgress" class="upload-progress"></div>
+
+  <div class="section-title">Your upload history</div>
+  <div id="uploadsWrap">
+    <div class="empty">Loading…</div>
+  </div>
+
+</div>
+
+<script src="auth.js"></script>
+<script>
+  if (!getToken()) window.location.href = "index.html";
+  document.getElementById("whoami").textContent = localStorage.getItem("username") || "user";
+
+  const dropzone = document.getElementById("dropzone");
+  const fileInput = document.getElementById("fileInput");
+  const imageInput = document.getElementById("imageInput");
+  const folderInput = document.getElementById("folderInput");
+  const fileChip = document.getElementById("fileChip");
+  const uploadBtn = document.getElementById("uploadBtn");
+  const progressEl = document.getElementById("uploadProgress");
+
+  // Holds { file, relativePath } entries queued for upload.
+  let selectedItems = [];
+
+  document.getElementById("pickFilesBtn").addEventListener("click", () => fileInput.click());
+  document.getElementById("pickImagesBtn").addEventListener("click", () => imageInput.click());
+  document.getElementById("pickFolderBtn").addEventListener("click", () => folderInput.click());
+
+  dropzone.addEventListener("click", () => fileInput.click());
+
+  dropzone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    dropzone.classList.add("drag");
+  });
+  dropzone.addEventListener("dragleave", () => dropzone.classList.remove("drag"));
+  dropzone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dropzone.classList.remove("drag");
+    if (e.dataTransfer.files.length) {
+      addFiles(e.dataTransfer.files);
+    }
+  });
+
+  fileInput.addEventListener("change", () => {
+    addFiles(fileInput.files);
+    fileInput.value = "";
+  });
+
+  imageInput.addEventListener("change", () => {
+    addFiles(imageInput.files);
+    imageInput.value = "";
+  });
+
+  folderInput.addEventListener("change", () => {
+    // webkitRelativePath (e.g. "myFolder/sub/photo.jpg") preserves
+    // the folder structure so it's kept in the S3 key on the backend.
+    addFiles(folderInput.files, true);
+    folderInput.value = "";
+  });
+
+  function addFiles(fileList, isFolder) {
+    Array.from(fileList).forEach((file) => {
+      selectedItems.push({
+        file,
+        relativePath: isFolder ? file.webkitRelativePath : "",
+      });
+    });
+    renderChip();
+  }
+
+  function removeItem(index) {
+    selectedItems.splice(index, 1);
+    renderChip();
+  }
+
+  function renderChip() {
+    if (!selectedItems.length) {
+      fileChip.innerHTML = "";
+      uploadBtn.disabled = true;
+      return;
+    }
+
+    fileChip.innerHTML = selectedItems
+      .map((item, i) => {
+        const label = item.relativePath || item.file.name;
+        const icon = item.file.type.startsWith("image/") ? "🖼️" : "📄";
+        return `<div class="file-chip">${icon} ${label} (${(item.file.size / 1024).toFixed(1)} KB)
+          <span class="chip-remove" data-idx="${i}">✕</span></div>`;
+      })
+      .join("");
+
+    fileChip.querySelectorAll(".chip-remove").forEach((el) => {
+      el.addEventListener("click", () => removeItem(Number(el.dataset.idx)));
+    });
+
+    uploadBtn.disabled = false;
+  }
+
+  uploadBtn.addEventListener("click", async () => {
+    if (!selectedItems.length) return;
+    hideMessage();
+    uploadBtn.disabled = true;
+    document.getElementById("flowSource").classList.add("active");
+
+    const total = selectedItems.length;
+    let done = 0;
+    let failed = 0;
+
+    for (const item of selectedItems) {
+      uploadBtn.textContent = `Uploading ${done + 1} of ${total}…`;
+      progressEl.textContent = `${item.relativePath || item.file.name}`;
+
+      const formData = new FormData();
+      formData.append("file", item.file);
+      if (item.relativePath) {
+        formData.append("relativePath", item.relativePath);
+      }
+
+      try {
+        const res = await fetch(`${API_BASE}/api/upload`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${getToken()}` },
+          body: formData,
+        });
+        const data = await res.json();
+
+        if (!res.ok) {
+          failed++;
+          console.error("Upload failed:", item.file.name, data.message);
+        } else {
+          document.getElementById("flowReplica").classList.add("active");
+        }
+      } catch (err) {
+        failed++;
+        console.error("Upload error:", item.file.name, err);
+      }
+
+      done++;
+    }
+
+    progressEl.textContent = "";
+
+    if (failed === 0) {
+      showMessage(`${total} file${total > 1 ? "s" : ""} uploaded and replicated.`, "success");
+    } else {
+      showMessage(`${total - failed} of ${total} uploaded; ${failed} failed. Check console for details.`, "error");
+    }
+
+    selectedItems = [];
+    renderChip();
+    loadUploads();
+
+    uploadBtn.textContent = "Upload & replicate";
+    setTimeout(() => {
+      document.getElementById("flowSource").classList.remove("active");
+      document.getElementById("flowReplica").classList.remove("active");
+    }, 1500);
+  });
+
+
+  async function loadUploads() {
+    const wrap = document.getElementById("uploadsWrap");
+    try {
+      const res = await fetch(`${API_BASE}/api/uploads`, {
+        headers: { Authorization: `Bearer ${getToken()}` },
+      });
+      if (res.status === 401 || res.status === 403) {
+        logout();
+        return;
+      }
+      const uploads = await res.json();
+
+      if (!uploads.length) {
+        wrap.innerHTML = `<div class="empty">No files uploaded yet. Drop one above to get started.</div>`;
+        return;
+      }
+
+      const rows = uploads
+        .map((u) => {
+          const isDeleted = u.status === "deleted";
+
+          const statusCell = isDeleted
+            ? `<span class="badge deleted" title="${
+                u.deletedBy === "external"
+                  ? "Removed directly from the S3 bucket"
+                  : "Deleted from this app"
+              }">deleted ${
+                u.deletedBy === "external" ? "(from bucket)" : ""
+              }</span>`
+            : `<span class="badge active">active</span>`;
+
+          const whenCell = isDeleted
+            ? `<div>uploaded ${new Date(u.uploadedAt).toLocaleString()}</div>
+               <div class="deleted-when">deleted ${new Date(u.deletedAt).toLocaleString()}</div>`
+            : new Date(u.uploadedAt).toLocaleString();
+
+          const actionsCell = isDeleted
+            ? `<span class="muted-action">unavailable</span>`
+            : `<button class="row-btn download-btn" data-id="${u.id}">Download</button>
+               <button class="row-btn delete-btn" data-id="${u.id}">Delete</button>`;
+
+          return `
+        <tr data-row-id="${u.id}">
+          <td>${u.fileName}</td>
+          <td>${(u.size / 1024).toFixed(1)} KB</td>
+          <td><span class="badge source">${u.sourceBucket}</span></td>
+          <td><span class="badge replica">${u.replicaBucket}</span></td>
+          <td>${statusCell}</td>
+          <td>${whenCell}</td>
+          <td>${actionsCell}</td>
+        </tr>`;
+        })
+        .join("");
+
+      wrap.innerHTML = `
+        <table class="uploads">
+          <thead>
+            <tr>
+              <th>File</th><th>Size</th><th>Source</th><th>Replica</th>
+              <th>Status</th><th>When</th><th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>`;
+
+      wrap.querySelectorAll(".download-btn").forEach((btn) => {
+        btn.addEventListener("click", () => downloadFile(btn.dataset.id, btn));
+      });
+      wrap.querySelectorAll(".delete-btn").forEach((btn) => {
+        btn.addEventListener("click", () => deleteFile(btn.dataset.id, btn));
+      });
+    } catch (err) {
+      wrap.innerHTML = `<div class="empty">Could not load upload history.</div>`;
+    }
+  }
+
+  async function downloadFile(id, btn) {
+    const original = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "…";
+    try {
+      const res = await fetch(`${API_BASE}/api/download/${id}`, {
+        headers: { Authorization: `Bearer ${getToken()}` },
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showMessage(data.message || "Could not generate download link", "error");
+        return;
+      }
+      window.open(data.url, "_blank");
+    } catch (err) {
+      showMessage("Could not reach the server for download.", "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = original;
+    }
+  }
+
+  async function deleteFile(id, btn) {
+    if (!confirm("Delete this file from both S3 buckets? This can't be undone.")) {
+      return;
+    }
+    btn.disabled = true;
+    const row = btn.closest("tr");
+    const otherBtn = row.querySelector(".download-btn");
+    if (otherBtn) otherBtn.disabled = true;
+    btn.textContent = "Deleting…";
+
+    try {
+      const res = await fetch(`${API_BASE}/api/delete/${id}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${getToken()}` },
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showMessage(data.message || "Delete failed", "error");
+        btn.disabled = false;
+        btn.textContent = "Delete";
+        if (otherBtn) otherBtn.disabled = false;
+        return;
+      }
+      showMessage(`"${data.file.fileName}" deleted from both buckets.`, "success");
+      loadUploads();
+    } catch (err) {
+      showMessage("Could not reach the server for delete.", "error");
+      btn.disabled = false;
+      btn.textContent = "Delete";
+      if (otherBtn) otherBtn.disabled = false;
+    }
+  }
+
+  loadUploads();
+
+  // Auto-refresh the log every 10s. This is what makes the "deleted"
+  // status show up even if the file was removed straight from the S3
+  // console instead of through this app's Delete button — the backend
+  // detects that in the background and this poll just picks it up.
+  setInterval(loadUploads, 10000);
+</script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+[
+  {
+    "id": "1787823188785",
+    "username": "kunal22",
+    "email": "kunal22@gmail.com",
+    "password": "$2a$10$BhvTc3qGrJVdIBxe2A977O6WeURsp/bOUsWqCEIK6vpBvB16CQBjy",
+    "createdAt": "2026-08-27T09:33:08.785Z"
+  },
+  {
+    "id": "1787824125939",
+    "username": "jay123",
+    "email": "jay123@gmail.com",
+    "password": "$2a$10$nNpl2UyxU3sPXTUhyO6VfumCDwW2BteJjIRyMxxqYBbQw/NgD89GG",
+    "createdAt": "2026-08-27T09:48:45.940Z"
+  },
+  {
+    "id": "1788173873445",
+    "username": "Naman22",
+    "email": "naman22@gmail.com",
+    "password": "$2a$10$3nZCvVabe66PbTX32754U.epOZ1EwLhUfX88prC6PWyEHIoirqVse",
+    "createdAt": "2026-08-31T10:57:53.445Z"
+  }
+]

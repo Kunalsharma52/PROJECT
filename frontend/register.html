@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Register · S3 Replicator</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<div class="grid-overlay"></div>
+<div class="card">
+  <div class="eyebrow">s3-replicator</div>
+  <h1>Create account</h1>
+  <p class="subtitle">Register to start uploading and replicating your files.</p>
+
+  <div id="message" class="message"></div>
+
+  <form id="registerForm">
+    <div class="field">
+      <label for="username">Username</label>
+      <input type="text" id="username" required autocomplete="username" />
+    </div>
+
+    <div class="field">
+      <label for="email">Email</label>
+      <input type="email" id="email" required autocomplete="email" />
+    </div>
+
+    <div class="field">
+      <label for="password">Password</label>
+      <div class="password-wrap">
+        <input type="password" id="password" required minlength="6" autocomplete="new-password" />
+        <button type="button" class="eye-toggle" data-target="password" aria-label="Show password">
+          <svg class="icon-eye" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7Z"/>
+            <circle cx="12" cy="12" r="3"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="confirmPassword">Confirm password</label>
+      <div class="password-wrap">
+        <input type="password" id="confirmPassword" required minlength="6" autocomplete="new-password" />
+        <button type="button" class="eye-toggle" data-target="confirmPassword" aria-label="Show password">
+          <svg class="icon-eye" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7Z"/>
+            <circle cx="12" cy="12" r="3"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <button type="submit" class="primary" id="registerBtn">Create account</button>
+  </form>
+
+  <div class="switch-link">
+    Already have an account? <a href="index.html">Sign in</a>
+  </div>
+</div>
+
+<script src="auth.js"></script>
+<script>
+  setupPasswordToggles();
+
+  document.getElementById("registerForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById("registerBtn");
+    const username = document.getElementById("username").value.trim();
+    const email = document.getElementById("email").value.trim();
+    const password = document.getElementById("password").value;
+    const confirmPassword = document.getElementById("confirmPassword").value;
+
+    hideMessage();
+
+    if (password !== confirmPassword) {
+      showMessage("Passwords do not match", "error");
+      return;
+    }
+
+    btn.disabled = true;
+    btn.textContent = "Creating…";
+
+    try {
+      const res = await fetch(`${API_BASE}/api/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, email, password }),
+      });
+      const data = await res.json();
+
+      if (!res.ok) {
+        showMessage(data.message || "Registration failed", "error");
+        return;
+      }
+
+      showMessage("Account created. Redirecting to sign in…", "success");
+      setTimeout(() => (window.location.href = "index.html"), 1200);
+    } catch (err) {
+      showMessage("Could not reach the server. Is the backend running?", "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Create account";
+    }
+  });
+</script>
+</body>
+</html>
